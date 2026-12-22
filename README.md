@@ -1,6 +1,6 @@
 # Azure Cost Guardrails 💸
 
-> 🚧 **In progress:** Phase 1 guardrails and all three workloads are live, and the Website now runs from my own Docker image in Azure Container Registry. Phase 2 (Logic App summary + Static Web App dashboard) and a full Bicep deployment are next.
+> 🚧 **In progress:** Phase 1 guardrails and all three workloads are live, and the Website now runs from my own Docker image in Azure Container Registry and on Kubernetes. Phase 2 (Logic App summary + Static Web App dashboard) and a full Bicep deployment are next.
 
 ## 💼 The business problem
 Most businesses don't find out they overspent on the cloud until the bill arrives. Charges are hard to trace back to a project, and cost reports list technical service names instead of anything a business owner can act on.
@@ -83,6 +83,29 @@ I didn't tag the container instance, but my Azure Policy modify rule added `cate
 ![AcrPull role assignment](docs/screenshots/25-acr-pull-role.png)
 ![Site running on ACI](docs/screenshots/26-aci-running.png)
 
+## ☸️ Kubernetes: the same image on a local cluster
+I ran the same container image on a single-node Kubernetes cluster (Docker Desktop, kubeadm, v1.36) to practice the basics of running containers at scale.
+
+### ⚙️ How it works
+- **Deployment** ([k8s/deployment.yaml](k8s/deployment.yaml)): keeps 2 replicas of the site running, each with CPU and memory requests and limits so one pod can't starve the node.
+- **Service** ([k8s/service.yaml](k8s/service.yaml)): a LoadBalancer on port 8080 that sends traffic to whichever pod is healthy.
+
+### 🧪 What I tested
+| Test | Command | Result |
+| --- | --- | --- |
+| Self-healing | `kubectl delete pod -l app=costguard-web` | Both pods deleted; the Deployment replaced them in about 2 seconds |
+| Scaling | `kubectl scale deployment costguard-web --replicas=3` | A third pod was running within seconds |
+| Rolling update | `kubectl set image deployment/costguard-web web=costguard-web:v2` | Pods replaced one at a time, so the site never went down |
+| Rollback | `kubectl rollout undo deployment/costguard-web` | Back to v1 in seconds, using the ReplicaSet Kubernetes kept |
+
+**What I learned:** `kubectl scale` changes the cluster but not the YAML, so the two drift apart (the file says 2 replicas, the cluster ran 3). In a team, the YAML in Git should be the source of truth: change the file, then `kubectl apply`, the same idea as Terraform.
+
+### 📸 Proof it works
+![Pods running](docs/screenshots/30-kubectl-get-pods.png)
+![Self-healing](docs/screenshots/32-k8s-self-healing.png)
+![Rolling update](docs/screenshots/34-k8s-rolling-update.png)
+![Site v2 on Kubernetes](docs/screenshots/35-k8s-site-v2.png)
+
 ## 🔐 Security decisions
 - Storage accounts: anonymous access disabled, TLS 1.2 minimum, secure transfer required, soft delete on
 - Lifecycle rules scoped by prefix to only the files they manage (least privilege applies to automation too)
@@ -138,8 +161,8 @@ Deploying the Website VM failed twice, for two different reasons:
 - ✅ Cost analysis grouped by business category (Website, Backups, Monitoring)
 - ⬜ Phase 2: weekly Logic App (managed identity) that summarizes costs by category
 - ⬜ Phase 2: Static Web App dashboard in plain business categories
-- ⬜ Run the same image on a local Kubernetes cluster (kind/minikube) with a Deployment and a Service
+- ✅ Run the same image on a local Kubernetes cluster (Docker Desktop) with a Deployment and a Service; tested self-healing, scaling, a rolling update and a rollback
 - ⬜ Rebuild everything as Bicep for repeatable deployment
 
 ## 🧰 Skills demonstrated
-Azure Cost Management · Azure Policy · Managed identities · RBAC · Blob Storage security · Lifecycle management · Virtual machines · Quotas and capacity troubleshooting · Docker · Dockerfiles · Azure Container Registry · ACR Tasks · Azure Container Instances · Resource providers · cloud-init · Network security groups · FinOps · Governance and tagging strategy · Technical documentation
+Azure Cost Management · Azure Policy · Managed identities · RBAC · Blob Storage security · Lifecycle management · Virtual machines · Quotas and capacity troubleshooting · Docker · Dockerfiles · Kubernetes · kubectl · Azure Container Registry · ACR Tasks · Azure Container Instances · Resource providers · cloud-init · Network security groups · FinOps · Governance and tagging strategy · Technical documentation

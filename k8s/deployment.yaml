@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: costguard-web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: costguard-web
+  template:
+    metadata:
+      labels:
+        app: costguard-web
+    spec:
+      containers:
+        - name: web
+          image: costguard-web:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
