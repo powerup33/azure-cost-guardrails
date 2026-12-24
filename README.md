@@ -4,7 +4,7 @@
 
 Most businesses only find out they overspent on the cloud when the bill arrives, and the bill is full of technical service names nobody understands. This project sorts every dollar into plain business categories like **Website**, **Backups** and **Monitoring**, sends alerts before a budget is blown, and produces a weekly summary a business owner can read.
 
-> 🚧 **Status:** the guardrails, three real workloads, the weekly summary and the web dashboard are live. A one-click rebuild (Bicep) is next.
+> ✅ **Status: complete.** The guardrails, three real workloads, the weekly summary and the live web dashboard are all running.
 
 ### 👉 [See the live dashboard](https://kind-rock-09295f00f.8.azurestaticapps.net)
 
@@ -130,7 +130,7 @@ The whole project is protected by its own **$10/month budget** with alerts.
 
 ---
 
-## 🗺️ Roadmap
+## 🗺️ What's done
 - ✅ Guardrails: required categories, automatic labels, budgets, alerts, daily export
 - ✅ Three real workloads: website, backups and monitoring
 - ✅ Spending grouped by business category
@@ -139,7 +139,10 @@ The whole project is protected by its own **$10/month budget** with alerts.
 - ✅ Weekly cost summary by category, with least-privilege access
 - ✅ Access review: reduced an over-privileged automated identity to labels only
 - ✅ Web dashboard that shows the weekly summary, deployed automatically from GitHub
-- ⬜ Rebuild everything as code (Bicep), so the whole project deploys with one command
+
+### 💡 Future ideas
+- Rebuild everything as code (Bicep), so the whole project deploys with one command
+- Add an automatic retry to the weekly summary for when Azure's cost service is busy
 
 ---
 
@@ -191,7 +194,7 @@ All resources are in **East US**, one resource group per business category:
 - **Transform:** Select + Compose into a JSON summary (week start/end, cost per category, untagged spend shown as `untagged`)
 - **Output:** HTTP PUT to Blob Storage: a dated file (`summary-YYYY-MM-DD.json`) plus `latest.json` for the dashboard
 - **Identity:** system-assigned managed identity with **Cost Management Reader** (subscription) and **Storage Blob Data Contributor** scoped to the `weekly-summaries` container only
-- **Note:** the Cost Management API rate-limits (HTTP 429). A retry policy on the HTTP step is planned.
+- **Note:** the Cost Management API rate-limits (HTTP 429). A retry policy on the HTTP step is a future idea.
 
 </details>
 
@@ -248,7 +251,7 @@ All resources are in **East US**, one resource group per business category:
 | Container instance deleted after testing | ACI bills per second; a public IP attracts scanners | Azure Container Apps or AKS behind HTTPS |
 | Summary saved to storage, not emailed | The Gmail connector can't be combined with the HTTP action | Outlook/Office 365 connector or Azure Communication Services email |
 | Dashboard API reads storage with a SAS instead of a managed identity | Managed identities aren't available for the API on the Static Web Apps Free tier | Standard tier (about $9/month) with a linked Function App and managed identity, or a SAS tied to a stored access policy so it can be revoked instantly |
-| Built in the portal and CLI first | Learn each service before automating it | Deploy everything with Bicep (next phase) |
+| Built in the portal and CLI first | Learn each service before automating it | Deploy everything as code with Bicep (a future idea) |
 
 </details>
 
