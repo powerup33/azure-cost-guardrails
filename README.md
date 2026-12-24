@@ -4,7 +4,11 @@
 
 Most businesses only find out they overspent on the cloud when the bill arrives, and the bill is full of technical service names nobody understands. This project sorts every dollar into plain business categories like **Website**, **Backups** and **Monitoring**, sends alerts before a budget is blown, and produces a weekly summary a business owner can read.
 
-> 🚧 **Status:** the guardrails, three real workloads, the weekly summary and the web dashboard are built. A one-click rebuild (Bicep) is next.
+> 🚧 **Status:** the guardrails, three real workloads, the weekly summary and the web dashboard are live. A one-click rebuild (Bicep) is next.
+
+### 👉 [See the live dashboard](https://kind-rock-09295f00f.8.azurestaticapps.net)
+
+[![Live cost dashboard](docs/screenshots/53-dashboard-live.png)](https://kind-rock-09295f00f.8.azurestaticapps.net)
 
 ---
 
@@ -80,7 +84,7 @@ An automated workflow that runs **every Monday at 8 AM** and saves a plain summa
 ![Weekly summary workflow running successfully](docs/screenshots/46-logic-app-run-success.png)
 
 ### 📊 Web dashboard
-A simple web page that shows last week's spending by category, the total, and an estimated monthly cost. If any spending has no category, it shows a red **"Heads up"** warning, so problems are easy to spot.
+A simple web page ([see it live](https://kind-rock-09295f00f.8.azurestaticapps.net)) that shows last week's spending by category, the total, and an estimated monthly cost. If any spending has no category, it shows a red **"Heads up"** warning, so problems are easy to spot.
 - **Deployed automatically:** every time I push changes to GitHub, a GitHub Actions pipeline publishes the new version
 - **Private data stays private:** the page never reads the storage directly. A small serverless API fetches the summary using a **read-only, time-limited** access link that's kept on the server, never in the page or on GitHub
 - **Free to run:** Azure Static Web Apps free tier
