@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cost Guardrails Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
+  <style>
+    :root {
+      --bg: #0B1220; --card: #131C2E; --line: #22304A;
+      --text: #F1F5F9; --muted: #CBD5E1; --dim: #94A3B8;
+      --accent: #F59E0B; --good: #34D399; --warn: #F87171;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: Inter, system-ui, sans-serif; line-height: 1.5; }
+    main { max-width: 960px; margin: 0 auto; padding: 48px 24px 64px; }
+    .kicker { font-size: 14px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+    h1 { font-family: 'Space Grotesk', Inter, sans-serif; font-size: clamp(32px, 6vw, 48px); line-height: 1.1; margin: 8px 0 8px; }
+    .lead { color: var(--muted); font-size: 18px; margin: 0 0 32px; max-width: 640px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px 24px; }
+    .label { color: var(--dim); font-size: 15px; }
+    .big { font-family: 'Space Grotesk', Inter, sans-serif; font-size: 40px; font-weight: 700; line-height: 1.1; margin-top: 4px; }
+    h2 { font-size: 20px; margin: 0 0 16px; }
+    .row { display: grid; grid-template-columns: 140px 1fr 100px; gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+    .row:first-of-type { border-top: 0; }
+    .name { font-weight: 600; }
+    .bar-track { background: #0E1626; border-radius: 6px; height: 14px; overflow: hidden; }
+    .bar { height: 100%; border-radius: 6px; background: var(--accent); }
+    .bar.untagged { background: var(--warn); }
+    .cost { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .notice { margin-top: 16px; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--warn); color: #FECACA; background: rgba(248,113,113,.08); }
+    .ok { margin-top: 16px; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--good); color: #BBF7D0; background: rgba(52,211,153,.08); }
+    footer { margin-top: 32px; color: var(--dim); font-size: 14px; }
+    footer a { color: var(--muted); }
+    @media (max-width: 560px) { .row { grid-template-columns: 1fr 80px; } .bar-track { grid-column: 1 / -1; grid-row: 2; } }
+  </style>
+</head>
+<body>
+<main>
+  <div class="kicker">Azure Cost Guardrails</div>
+  <h1>Where the cloud money went last week</h1>
+  <p class="lead">Every dollar sorted into plain business categories, updated automatically every Monday.</p>
+
+  <div class="grid" aria-live="polite">
+    <div class="card"><div class="label">Total last week</div><div class="big" id="total">…</div></div>
+    <div class="card"><div class="label">Estimated per month</div><div class="big" id="monthly">…</div></div>
+    <div class="card"><div class="label">Week</div><div class="big" id="week" style="font-size: 24px">…</div></div>
+  </div>
+
+  <section class="card" aria-labelledby="by-category">
+    <h2 id="by-category">Spending by category</h2>
+    <div id="rows"><p class="label">Loading…</p></div>
+    <div id="status"></div>
+  </section>
+
+  <footer>
+    <span id="updated"></span><br>
+    Built with Azure Cost Management, Logic Apps and Azure Static Web Apps ·
+    <a href="https://github.com/powerup33/azure-cost-guardrails">How it works (GitHub)</a>
+  </footer>
+</main>
+
+<script>
+  const money = (n) => n > 0 && n < 0.01 ? '< $0.01' : '$' + n.toFixed(2);
+  const nice = (s) => s ? s.charAt(0).toUpperCase() + s.slice(1) : 'Untagged';
+
+  async function load() {
+    const rows = document.getElementById('rows');
+    const status = document.getElementById('status');
+    try {
+      const res = await fetch('/api/summary', { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+
+      const cats = (data.categories || []).map(c => ({ name: c.category, cost: Number(c.cost) || 0 }))
+        .sort((a, b) => b.cost - a.cost);
+      const total = cats.reduce((sum, c) => sum + c.cost, 0);
+      const max = Math.max(...cats.map(c => c.cost), 0.0001);
+
+      document.getElementById('total').textContent = money(total);
+      document.getElementById('monthly').textContent = money(total * 52 / 12);
+      const day = (s) => new Date(s + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      document.getElementById('week').textContent = day(data.weekStart) + ' – ' + day(data.weekEnd);
+      document.getElementById('updated').textContent = 'Last updated ' + new Date(data.generatedUtc).toLocaleString();
+
+      rows.innerHTML = '';
+      for (const c of cats) {
+        const row = document.createElement('div');
+        row.className = 'row';
+        const isUntagged = c.name === 'untagged';
+        const name = document.createElement('div'); name.className = 'name'; name.textContent = nice(c.name);
+        const track = document.createElement('div'); track.className = 'bar-track';
+        const bar = document.createElement('div'); bar.className = 'bar' + (isUntagged ? ' untagged' : '');
+        bar.style.width = Math.max(2, (c.cost / max) * 100) + '%';
+        track.appendChild(bar);
+        const cost = document.createElement('div'); cost.className = 'cost'; cost.textContent = money(c.cost);
+        row.append(name, track, cost);
+        rows.appendChild(row);
+      }
+
+      const untagged = cats.find(c => c.name === 'untagged' && c.cost > 0);
+      status.className = untagged ? 'notice' : 'ok';
+      status.textContent = untagged
+        ? 'Heads up: ' + money(untagged.cost) + ' of spending had no business category last week. Something slipped past the tagging rules.'
+        : 'All spending last week was assigned to a business category.';
+    } catch (err) {
+      rows.innerHTML = '<p class="label">The summary could not be loaded right now. Please try again later.</p>';
+      console.error(err);
+    }
+  }
+  load();
+</script>
+</body>
+</html>

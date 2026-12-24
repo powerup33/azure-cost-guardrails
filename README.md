@@ -1,168 +1,267 @@
 # Azure Cost Guardrails 💸
 
-> 🚧 **In progress:** Phase 1 guardrails and all three workloads are live, and the Website now runs from my own Docker image in Azure Container Registry and on Kubernetes. Phase 2 (Logic App summary + Static Web App dashboard) and a full Bicep deployment are next.
+**A system that shows a business exactly where its cloud money goes, and warns them before spending gets out of hand.**
 
-## 💼 The business problem
-Most businesses don't find out they overspent on the cloud until the bill arrives. Charges are hard to trace back to a project, and cost reports list technical service names instead of anything a business owner can act on.
+Most businesses only find out they overspent on the cloud when the bill arrives, and the bill is full of technical service names nobody understands. This project sorts every dollar into plain business categories like **Website**, **Backups** and **Monitoring**, sends alerts before a budget is blown, and produces a weekly summary a business owner can read.
 
-**Azure Cost Guardrails** shows a business where its cloud money goes, in plain categories like *Website*, *Backups* and *Monitoring*, and warns them before spending gets out of hand.
+> 🚧 **Status:** the guardrails, three real workloads, the weekly summary and the web dashboard are built. A one-click rebuild (Bicep) is next.
 
-## 🏗️ Architecture
-![Architecture diagram](docs/architecture.png)
+---
 
-All resources are deployed in **East US** and organized into one resource group per business category:
+## ⭐ At a glance
 
-| Resource group | `category` tag | What runs there |
-|---|---|---|
-| `rg-costguard-core` | Monitoring | Cost export storage, budget, alerts |
-| `rg-costguard-backup` | Backups | Versioned blob storage with lifecycle tiering |
-| `rg-costguard-web` | Website | Ubuntu VM serving the site from an nginx Docker container, plus a private Azure Container Registry for my custom image |
+| What it does | Why it matters to a business |
+|---|---|
+| 🏷️ Labels every cloud resource with a business category | Every dollar can be traced to a purpose, so nothing hides in the bill |
+| 🚨 Sends alerts at 50%, 80% and 100% of a monthly budget | Problems are caught early, not when the invoice arrives |
+| 📈 Flags unusual spending spikes automatically | A mistake or misuse shows up within days |
+| 📬 Builds a weekly cost summary by category | The owner sees "Website $1.57, Monitoring $0.00" instead of technical jargon |
+| 🔐 Follows "least privilege": every automated tool gets only the access it needs | If one piece is ever compromised, the damage stays small |
 
-## ✅ Phase 1: Guardrails
-| Feature | What it does for the business | Azure service |
-|---|---|---|
-| Budget alerts | Warns at 50%, 80% and 100% of a $10/month budget, plus a forecast alert, before the bill arrives | Cost Management Budgets |
-| Required cost-category tag | Every resource group must say what it's for, so no spending goes untracked | Azure Policy (deny) |
-| Tag passed down to resources | Every resource inherits its group's category automatically | Azure Policy (modify) + managed identity |
-| Tag inheritance on cost data | Every charge is tied to a business category in reports | Cost Management tag inheritance |
-| Daily cost export | A daily, auditable record of spending kept in the business's own storage | Cost Management Exports + Blob Storage |
-| Automated cleanup | Old export files are deleted after 90 days, so storage costs stay near zero | Storage lifecycle management |
-| Anomaly alerts | Flags unusual spending spikes automatically | Cost Management anomaly alerts |
-| Weekly spending report | A cost summary in the owner's inbox every week | Cost analysis scheduled email |
+**Real result:** the whole project, including a live website, runs for **about $6–7 a month**, protected by its own **$10/month budget**.
 
-### Proof it works
-**Policy blocks a resource group without a cost category:**
-![Policy deny](docs/screenshots/05-policy-deny-missing-tag.png)
-
-**And allows it once the tag is added:**
-![Policy allow](docs/screenshots/05-policy-allow-with-tag.png)
-
-**Spending grouped by business category, not technical service names:**
 ![Cost by business category](docs/screenshots/08-cost-by-category.png)
 
-More screenshots are in [`docs/screenshots`](docs/screenshots).
+---
 
-## ✅ Workloads that generate real cost data
-A cost dashboard needs real spending to show, so I deployed small workloads in separate categories, kept under the $10/month budget.
+## 🔍 Real problems I found and fixed
 
-### 🗄️ Backups
-- Blob storage with **versioning** and **soft delete** (7 days) for blobs and containers
-- Lifecycle rule scoped to `backups/`: **Cool after 30 days → Archive after 90 days → delete after 365 days**, so backup storage gets cheaper as data ages
+These are the parts I'm proudest of, because they're the kind of issues real teams run into.
 
-![Backup lifecycle rule](docs/screenshots/10-backup-lifecycle.png)
+### 1. Spending was slipping past my own rules
+**What happened:** my first weekly summary showed a small amount of **"untagged"** spending, money with no business category. I traced it to the resource group for my security monitoring lab. A tag edit during setup had quietly removed its category, and my "every resource group must have a category" rule didn't stop that kind of edit.
 
-### 🌐 Website
-- Ubuntu Server 24.04 VM (**Standard_B2ats_v2**, free-tier eligible)
-- Bootstrapped with **cloud-init**: installs Docker and runs the official `nginx:alpine` container with the site files mounted **read-only**, and restarts it automatically after a reboot
-- Only **port 80** open; **SSH (22) closed**; SSH key authentication only, no passwords
-- Managed through **Azure Run Command** instead of SSH
+**How I fixed it:** I put the category back and ran an automatic fix that re-labeled all **6 resources** inside that group (6 of 6 succeeded), then documented the gap.
+
+**What I learned:** a rule that *blocks* bad changes isn't enough on its own. You also need a regular *check* that catches what slips through. My weekly summary caught this on its very first run.
+
+![Untagged spending traced to one resource group](docs/screenshots/48-untagged-rg-siem-lab.png)
+
+### 2. An automated tool had far more access than it needed
+**What happened:** during an access review I found that the tool that applies category labels had **full edit rights to my entire Azure account**. Azure gave it that much access automatically when I set it up.
+
+**How I fixed it:** I reduced it to a role that can **only change labels**, then tested that it still worked.
+
+**Why it matters:** if that tool were ever misused, it could now only change labels, instead of creating or deleting anything in the account.
+
+![Access reduced to labels only](docs/screenshots/43-policy-identity-tag-contributor.png)
+
+### 3. Bots found my website within minutes
+**What happened:** within about 2 minutes of the website going live, automated scanners started probing it. Over 17 days it received **about 7,000 requests**, and roughly **3 in 10 were attempts** to find passwords, settings files or admin pages.
+
+**The result:** **none succeeded**. The site only exposes what it needs, and server access is closed to the internet. The full investigation is in my [Microsoft Sentinel security lab](https://github.com/powerup33/azure-sentinel-siem-lab).
+
+### 4. Azure wouldn't let me create a server
+**What happened:** my first two attempts to create the website's server failed with two different errors.
+
+**How I fixed it:** I worked out that one was a **capacity** issue (Azure didn't offer that server size anymore) and the other was a **quota** issue (my account wasn't allowed to use that type yet). I switched sizes and requested a quota increase, which was approved in two days. While waiting, I built the backup workload so the project kept moving.
+
+---
+
+## 🧱 What I built
+
+### 🏷️ Cost guardrails
+Rules and alerts that keep spending organized and under control.
+- Every group of resources **must** have a business category, or Azure blocks it from being created
+- Every resource **automatically inherits** its group's category
+- **Budget alerts** at 50%, 80% and 100%, plus a **forecast alert** and **unusual-spending alerts**
+- A **daily cost export** saved to secure storage, with old files cleaned up automatically after 90 days
+
+![Policy blocks a resource group with no category](docs/screenshots/05-policy-deny-missing-tag.png)
+
+### 📬 Weekly cost summary
+An automated workflow that runs **every Monday at 8 AM** and saves a plain summary of last week's spending by category. It signs in with its own Azure identity, so there are **no passwords to store or leak**, and it can only *read* cost data and *write* to one storage folder.
+
+```json
+{ "weekStart": "2026-12-17", "weekEnd": "2026-12-23",
+  "categories": [ { "category": "website", "cost": 1.57 }, { "category": "monitoring", "cost": 0.00 } ] }
+```
+
+![Weekly summary workflow running successfully](docs/screenshots/46-logic-app-run-success.png)
+
+### 📊 Web dashboard
+A simple web page that shows last week's spending by category, the total, and an estimated monthly cost. If any spending has no category, it shows a red **"Heads up"** warning, so problems are easy to spot.
+- **Deployed automatically:** every time I push changes to GitHub, a GitHub Actions pipeline publishes the new version
+- **Private data stays private:** the page never reads the storage directly. A small serverless API fetches the summary using a **read-only, time-limited** access link that's kept on the server, never in the page or on GitHub
+- **Free to run:** Azure Static Web Apps free tier
+
+### 🌐 Three real workloads
+A cost dashboard needs real spending to show, so I built three small workloads in separate categories:
+- **🌐 Website:** a small Linux server running the site in a container, with only the web port open and no remote login from the internet
+- **🗄️ Backups:** storage that keeps old versions of files and moves them to cheaper storage as they age (cool after 30 days, archive after 90, deleted after a year)
+- **📊 Monitoring:** cost exports, budgets and alerts
 
 ![Website running](docs/screenshots/09-website-running.png)
 
-**Real-world observation:** within about 2 minutes of going live, the nginx access logs showed a request from an automated internet scanner (`zgrab`). This confirmed the value of exposing only port 80, closing SSH, and using key-based authentication.
+### 🐳 The website as a container
+I packaged the website into a **container**, a standard bundle that runs the same way anywhere, and stored it in a **private registry** in Azure. When Azure runs it, it signs in with its own identity that can **only download** images, so no passwords are involved.
 
-![Docker container running with nginx access logs](docs/screenshots/09-docker-ps.png)
+![Image stored in the private registry](docs/screenshots/24-acr-repository.png)
 
-**17 days later (Dec 6–22, 2026):** the site received about **7,000 requests**, roughly **3 in 10 of them probes** hunting for `.env` files, admin pages and config files. **None succeeded**: 99% returned 404, and the only 200 responses were the static homepage. The full analysis (KQL hunting, detection rules and incidents) is in my [Microsoft Sentinel SIEM lab](https://github.com/powerup33/azure-sentinel-siem-lab).
+### ☸️ The same container on Kubernetes
+Kubernetes is the system most companies use to run containers at scale. I ran my website on it and tested what it's known for:
 
-## 🐳 Containerized Website: Docker, Azure Container Registry, and Container Instances
-I wrote my own Dockerfile for the Website workload, built the image in Azure, stored it in a private registry, and ran it on Azure Container Instances, with no passwords involved.
-
-### ⚙️ How it works
-1. **Dockerfile** ([docker/Dockerfile](docker/Dockerfile)): starts from `nginx:alpine` and copies in my page.
-2. **Azure Container Registry** (`acrcostguardmh01`, Standard, East US): private image storage, **admin account disabled**, so access goes through Entra ID and RBAC only.
-3. **ACR Tasks** (`az acr build`): builds the image in Azure and pushes it as `costguard-web:v1`, with no Docker install needed locally.
-4. **Azure Container Instances**: runs the image using a **user-assigned managed identity** (`id-aci-acrpull`) that has only the **AcrPull** role on the registry.
-
-### ✅ Guardrail check
-I didn't tag the container instance, but my Azure Policy modify rule added `category: Website` automatically, which confirms the tag inheritance works on new resources.
-
-### 📸 Proof it works
-![ACR build success](docs/screenshots/23-acr-build-success.png)
-![Image in the registry](docs/screenshots/24-acr-repository.png)
-![AcrPull role assignment](docs/screenshots/25-acr-pull-role.png)
-![Site running on ACI](docs/screenshots/26-aci-running.png)
-
-## ☸️ Kubernetes: the same image on a local cluster
-I ran the same container image on a single-node Kubernetes cluster (Docker Desktop, kubeadm, v1.36) to practice the basics of running containers at scale.
-
-### ⚙️ How it works
-- **Deployment** ([k8s/deployment.yaml](k8s/deployment.yaml)): keeps 2 replicas of the site running, each with CPU and memory requests and limits so one pod can't starve the node.
-- **Service** ([k8s/service.yaml](k8s/service.yaml)): a LoadBalancer on port 8080 that sends traffic to whichever pod is healthy.
-
-### 🧪 What I tested
-| Test | Command | Result |
-| --- | --- | --- |
-| Self-healing | `kubectl delete pod -l app=costguard-web` | Both pods deleted; the Deployment replaced them in about 2 seconds |
-| Scaling | `kubectl scale deployment costguard-web --replicas=3` | A third pod was running within seconds |
-| Rolling update | `kubectl set image deployment/costguard-web web=costguard-web:v2` | Pods replaced one at a time, so the site never went down |
-| Rollback | `kubectl rollout undo deployment/costguard-web` | Back to v1 in seconds, using the ReplicaSet Kubernetes kept |
-
-**What I learned:** `kubectl scale` changes the cluster but not the YAML, so the two drift apart (the file says 2 replicas, the cluster ran 3). In a team, the YAML in Git should be the source of truth: change the file, then `kubectl apply`, the same idea as Terraform.
-
-### 📸 Proof it works
-![Pods running](docs/screenshots/30-kubectl-get-pods.png)
-![Self-healing](docs/screenshots/32-k8s-self-healing.png)
-![Rolling update](docs/screenshots/34-k8s-rolling-update.png)
-![Site v2 on Kubernetes](docs/screenshots/35-k8s-site-v2.png)
-
-## 🔐 Security decisions
-- Storage accounts: anonymous access disabled, TLS 1.2 minimum, secure transfer required, soft delete on
-- Lifecycle rules scoped by prefix to only the files they manage (least privilege applies to automation too)
-- Inherit-tag policy uses a system-assigned managed identity with only the Tag Contributor role
-- Website VM: SSH key authentication only, port 22 closed, managed through Run Command; container mounts site files read-only
-- Container Registry: admin account disabled, so there is no shared username/password; all access is identity-based and auditable
-- Container Instances: pulls images with a user-assigned managed identity that has only the **AcrPull** role, scoped to the one registry
-
-## ⚖️ Trade-offs (and what I'd change in production)
-| Decision | Why | In production |
+| Test | What I did | What happened |
 |---|---|---|
-| Storage account key access left on | Some portal features break without it | Disable shared keys and use Entra ID authentication only |
-| Public network access on the export storage account | Keeps Cost Management exports simple | Restrict to selected networks and trusted Azure services, or use a private endpoint |
-| HTTP (80) only on the demo site and the container instance | Static public page, no sensitive data, no domain for a certificate yet | HTTPS only: a domain, a TLS certificate, and HTTP redirected to HTTPS (for example, Azure Container Apps with a managed certificate) |
-| Standard VM instead of Spot | The site must stay up for uptime monitoring, and free-tier hours apply to standard VMs | Spot only for interruptible work such as batch jobs |
-| LRS redundancy | Demo data can be regenerated | ZRS or GRS for business-critical data |
-| Container instance deleted after testing | ACI bills per second, and a public IP attracts scanners | Run long-lived containers on Azure Container Apps or AKS behind HTTPS |
-| Built in the portal and Cloud Shell first | Learn each service before automating it | Deploy everything with Bicep (next phase) |
+| 🩹 Self-healing | Deleted every copy of the site to simulate a crash | Kubernetes replaced them in about 2 seconds, on its own |
+| 📈 Scaling | Asked for 3 copies instead of 2 | A third copy was running within seconds |
+| 🔄 Updating with no downtime | Released a new version | Copies were swapped one at a time, so the site never went down |
+| ↩️ Undo | Rolled back to the old version | Back to the original in seconds |
 
-## 🛠️ Problems I hit and how I solved them
-- **Billing scopes vs. governance scopes:** Azure has a billing hierarchy (billing account → billing profile) separate from the resource hierarchy (management group → subscription → resource group). I kept the project at the subscription scope for consistency with policies and future RBAC.
-- **Finding the tag inheritance setting:** it was in a different place than expected, so I also added an Azure Policy that copies the tag onto each resource. Using both covers cost reports *and* the resources themselves.
-- **Cost views can't group by tag before data exists:** I grouped by service at first and switched to the tag once workloads generated costs.
-- **An export that never saved:** the first export didn't save, and I only found out when I went to delete it. Now I always check for the success message.
-- **`MissingSubscriptionRegistration` when creating the registry:** the subscription had never used Container Registry. I fixed it by registering the `Microsoft.ContainerRegistry` resource provider (and `Microsoft.ContainerInstance` for the next step).
-- **`az container create` doesn't accept `--tags`:** I removed the flag and let Azure Policy apply the `category` tag instead, which also proved the guardrail works.
+![Self-healing in action](docs/screenshots/32-k8s-self-healing.png)
 
-### VM deployment blocked: capacity vs. quota
-Deploying the Website VM failed twice, for two different reasons:
-
-| Attempt | What happened | Root cause | Type | Fix |
-|---|---|---|---|---|
-| 1. Standard_B1s | Size shown as retiring / not available, even though BS-family quota was 0 of 10 | Microsoft is retiring B-series v1 for new deployments | **Capacity / availability** | Switched to a current free-tier size (B2ats v2) |
-| 2. Standard_B2ats_v2 | Preflight validation failed with `QuotaExceeded` (Basv2 limit: 0) | New subscription had 0 vCPU quota for the Basv2 and Bpsv2 families; the automatic increase was denied | **Quota** | Opened a support request for 2 Basv2 vCPUs in East US |
-
-![Basv2 family quota at 0 vCPUs in East US](docs/screenshots/11-quota-basv2-zero.png)
-
-**What I learned:** quota is *permission* to use vCPUs in a region; capacity is whether Azure *has* that size available. They produce different errors (`QuotaExceeded` vs. "not available" / `SkuNotAvailable`) and need different fixes. While waiting on approval, I built the Backups workload first so cost data kept accumulating.
-
-**Resolution:** support approved the Basv2 quota increase (2 vCPUs) within two days, and the Website VM deployed successfully.
+---
 
 ## 💰 Cost
-- **Phase 1 guardrails: $0.** Cost Management, Policy, budgets and alerts are free, and export files are tiny.
-- **Workloads: about $6/month expected.** The VM's compute hours are covered by the free tier; the disk and public IP are the main costs. Backup storage costs cents.
-- **Container Registry: $0** under the free account's 12-month Standard tier offer. The Container Instances test cost a few cents because it was deleted right after.
-- The whole project is protected by its own **$10/month budget** with alerts.
+
+| Part | Monthly cost |
+|---|---|
+| Guardrails, alerts and policies | **$0** (free Azure features) |
+| Website, backups and monitoring workloads | **About $6–7** (mostly the website's disk and public address) |
+| Container registry | **$0** for 12 months on the Azure free tier |
+| Weekly summary workflow | **Pennies** (it runs once a week) |
+| Web dashboard | **$0** (Static Web Apps free tier) |
+
+The whole project is protected by its own **$10/month budget** with alerts.
+
+---
 
 ## 🗺️ Roadmap
-- ✅ Phase 1: budgets, tagging policy, tag inheritance, daily export, anomaly alerts, weekly report
-- ✅ Backups workload: versioned blob storage with lifecycle tiering (Cool at 30 days, Archive at 90, delete at 365)
-- ✅ Website workload: Ubuntu VM (B2ats v2) serving the site from an nginx Docker container via cloud-init; HTTP only, no SSH port, managed with Run Command
-- ✅ Custom Docker image built with ACR Tasks, stored in Azure Container Registry, and run on Azure Container Instances with a managed identity (AcrPull)
-- ✅ Cost analysis grouped by business category (Website, Backups, Monitoring)
-- ⬜ Phase 2: weekly Logic App (managed identity) that summarizes costs by category
-- ⬜ Phase 2: Static Web App dashboard in plain business categories
-- ✅ Run the same image on a local Kubernetes cluster (Docker Desktop) with a Deployment and a Service; tested self-healing, scaling, a rolling update and a rollback
-- ⬜ Rebuild everything as Bicep for repeatable deployment
+- ✅ Guardrails: required categories, automatic labels, budgets, alerts, daily export
+- ✅ Three real workloads: website, backups and monitoring
+- ✅ Spending grouped by business category
+- ✅ Website packaged as a container in a private registry
+- ✅ Website running on Kubernetes (self-healing, scaling, no-downtime updates)
+- ✅ Weekly cost summary by category, with least-privilege access
+- ✅ Access review: reduced an over-privileged automated identity to labels only
+- ✅ Web dashboard that shows the weekly summary, deployed automatically from GitHub
+- ⬜ Rebuild everything as code (Bicep), so the whole project deploys with one command
+
+---
 
 ## 🧰 Skills demonstrated
-Azure Cost Management · Azure Policy · Managed identities · RBAC · Blob Storage security · Lifecycle management · Virtual machines · Quotas and capacity troubleshooting · Docker · Dockerfiles · Kubernetes · kubectl · Azure Container Registry · ACR Tasks · Azure Container Instances · Resource providers · cloud-init · Network security groups · FinOps · Governance and tagging strategy · Technical documentation
+**Cloud & cost:** Microsoft Azure · Cost Management · Budgets & alerts · FinOps · Azure Policy · Governance & tagging
+**Security:** Least privilege · Managed identities · Role-based access (RBAC) · Access reviews · Defense in depth
+**Infrastructure:** Virtual machines · Storage · Docker · Kubernetes · Azure Container Registry · Container Instances · Logic Apps · Azure Static Web Apps · Azure Functions
+**Tools:** Azure CLI · REST APIs · GitHub Actions (CI/CD) · JavaScript · cloud-init · Git & GitHub · Technical documentation
+
+---
+
+## 🛠️ Technical details (for engineers)
+
+<details>
+<summary><b>Architecture and resource groups</b></summary>
+
+![Architecture diagram](docs/architecture.png)
+
+All resources are in **East US**, one resource group per business category:
+
+| Resource group | `category` tag | What runs there |
+|---|---|---|
+| `rg-costguard-core` | Monitoring | Cost export storage (`stcostguardmh01`), budget, alerts, weekly summary Logic App, dashboard Static Web App |
+| `rg-costguard-backup` | Backups | Versioned blob storage with lifecycle tiering |
+| `rg-costguard-web` | Website | Ubuntu VM running nginx in Docker, Azure Container Registry |
+| `rg-siem-lab` | Monitoring | Microsoft Sentinel lab (separate project) |
+
+</details>
+
+<details>
+<summary><b>Guardrails: services used</b></summary>
+
+| Feature | Azure service |
+|---|---|
+| Required cost-category tag on resource groups | Azure Policy (deny): "Require a tag on resource groups" |
+| Tag passed down to resources | Azure Policy (modify) with a system-assigned managed identity (Tag Contributor) |
+| Tag inheritance on cost records | Cost Management tag inheritance |
+| Budget, forecast and anomaly alerts | Cost Management Budgets and anomaly alerts |
+| Daily cost export with 90-day cleanup | Cost Management Exports + Blob Storage lifecycle management |
+| Weekly cost summary by category | Logic Apps (Consumption) + Cost Management Query API |
+
+</details>
+
+<details>
+<summary><b>Weekly summary workflow</b></summary>
+
+- **Trigger:** Recurrence, Mondays 8:00 AM Central
+- **Query:** HTTP POST to the Cost Management Query API (`ActualCost`, last 7 days, grouped by `TagKey: category`)
+- **Transform:** Select + Compose into a JSON summary (week start/end, cost per category, untagged spend shown as `untagged`)
+- **Output:** HTTP PUT to Blob Storage: a dated file (`summary-YYYY-MM-DD.json`) plus `latest.json` for the dashboard
+- **Identity:** system-assigned managed identity with **Cost Management Reader** (subscription) and **Storage Blob Data Contributor** scoped to the `weekly-summaries` container only
+- **Note:** the Cost Management API rate-limits (HTTP 429). A retry policy on the HTTP step is planned.
+
+</details>
+
+<details>
+<summary><b>Web dashboard: Azure Static Web Apps + API</b></summary>
+
+- **Hosting:** Azure Static Web Apps (Free), resource `swa-costguard-dashboard` in `rg-costguard-core`, deployed from [`dashboard/`](dashboard) by a GitHub Actions workflow on every push to `main`
+- **Page:** [dashboard/index.html](dashboard/index.html), plain HTML, CSS and JavaScript; calls `/api/summary`
+- **API:** [dashboard/api/summary](dashboard/api/summary), a Node.js Azure Function (managed by Static Web Apps) that reads `latest.json` and returns it to the page
+- **Secret handling:** the API reads the blob through a SAS URL stored in the app setting `SUMMARY_URL`, never in the repo or the browser. The SAS is **read-only**, **HTTPS-only**, scoped to **one blob**, and **expires after 6 months**
+- **Security headers:** [staticwebapp.config.json](dashboard/staticwebapp.config.json) sets a Content Security Policy, `X-Frame-Options: DENY`, `nosniff` and a referrer policy
+
+</details>
+
+<details>
+<summary><b>Containers: Docker, Azure Container Registry, Container Instances, Kubernetes</b></summary>
+
+- **Dockerfile** ([docker/Dockerfile](docker/Dockerfile)): `nginx:alpine` with the site page copied in
+- **Azure Container Registry** (`acrcostguardmh01`, Standard): admin account disabled; image built with **ACR Tasks** (`az acr build`) as `costguard-web:v1`
+- **Azure Container Instances:** pulled the image with a user-assigned managed identity (`id-aci-acrpull`) holding only **AcrPull**; deleted after testing
+- **Kubernetes** (Docker Desktop, kubeadm, v1.36): [Deployment](k8s/deployment.yaml) with 2 replicas and CPU/memory requests and limits; [LoadBalancer Service](k8s/service.yaml) on port 8080
+- **Tested:** self-healing (`kubectl delete pod`), scaling (`kubectl scale`), rolling update (`kubectl set image` to v2) and rollback (`kubectl rollout undo`)
+- **Lesson:** `kubectl scale` causes drift from the YAML; in a team, the YAML in Git should be the source of truth
+
+![ACR build success](docs/screenshots/23-acr-build-success.png)
+![Rolling update](docs/screenshots/34-k8s-rolling-update.png)
+
+</details>
+
+<details>
+<summary><b>Security decisions</b></summary>
+
+- **Storage:** anonymous access disabled, TLS 1.2 minimum, secure transfer required, soft delete on
+- **Lifecycle rules** scoped by prefix to only the files they manage
+- **Tag policy identity:** reduced from Contributor (granted by default) to **Tag Contributor**, verified with a test resource
+- **Website VM:** SSH key authentication only, port 22 closed, managed through Azure Run Command; container mounts site files read-only
+- **Container Registry:** admin account disabled; access is identity-based only
+- **Logic App:** read-only cost access; write access limited to one container
+- **Dashboard:** the browser never touches storage; the API uses a read-only, single-file, expiring SAS kept in a server-side setting
+
+</details>
+
+<details>
+<summary><b>Trade-offs (and what I'd change in production)</b></summary>
+
+| Decision | Why | In production |
+|---|---|---|
+| Storage account key access left on | Some portal features break without it | Disable shared keys; use Entra ID authentication only |
+| Public network access on the export storage account | Keeps Cost Management exports simple | Selected networks or a private endpoint |
+| HTTP only on the demo site | Static public page, no domain for a certificate yet | HTTPS with a TLS certificate, HTTP redirected |
+| Run Command instead of Azure Bastion | Bastion Developer (free) isn't offered in East US for this VM; Basic and above cost ~$100+/month | Azure Bastion (Standard) for audited admin access |
+| Standard VM instead of Spot | Must stay up; free-tier hours apply to standard VMs | Spot only for interruptible work |
+| LRS redundancy | Demo data can be regenerated | ZRS or GRS for business-critical data |
+| Container instance deleted after testing | ACI bills per second; a public IP attracts scanners | Azure Container Apps or AKS behind HTTPS |
+| Summary saved to storage, not emailed | The Gmail connector can't be combined with the HTTP action | Outlook/Office 365 connector or Azure Communication Services email |
+| Dashboard API reads storage with a SAS instead of a managed identity | Managed identities aren't available for the API on the Static Web Apps Free tier | Standard tier (about $9/month) with a linked Function App and managed identity, or a SAS tied to a stored access policy so it can be revoked instantly |
+| Built in the portal and CLI first | Learn each service before automating it | Deploy everything with Bicep (next phase) |
+
+</details>
+
+<details>
+<summary><b>Problems I hit (full technical notes)</b></summary>
+
+- **Untagged spend from `rg-siem-lab`:** the weekly summary showed spend with no `category`. A `Microsoft.Resources/tags/write` operation on Dec 5 had removed all tags from the resource group; the deny policy (which evaluates resource group create/update) didn't block it. Fixed by re-tagging the resource group and running a policy remediation task (6 of 6 deployments succeeded, which also confirmed the Tag Contributor role is enough for remediation). Lesson: pair preventive controls with detective ones.
+
+![Remediation succeeded](docs/screenshots/49-remediation-succeeded.png)
+- **Over-privileged policy identity:** the "Inherit category tag from RG" assignment's identity held Contributor at subscription scope. Added Tag Contributor via CLI, removed Contributor, and verified a new storage account still inherited `category: Website`. (The portal's identity picker doesn't list policy assignment identities, so this was done with `az role assignment`.)
+- **Activity log results cut off:** `az monitor activity-log list` returns 50 events by default, so older events were missing until I added `--max-events`.
+- **Cost Management API 429 (Too Many Requests):** the query API is rate-limited; waiting a minute and retrying worked.
+- **`MissingSubscriptionRegistration`:** registered the `Microsoft.ContainerRegistry` and `Microsoft.ContainerInstance` resource providers.
+- **`az container create` doesn't accept `--tags`:** removed the flag and let Azure Policy apply the tag.
+- **VM capacity vs. quota:** Standard_B1s was unavailable (capacity), then Standard_B2ats_v2 failed with `QuotaExceeded` (Basv2 limit 0). Requested 2 Basv2 vCPUs; approved in two days.
+- **Billing vs. governance scopes, tag inheritance location, cost views before data exists, and an export that never saved:** documented and resolved during Phase 1.
+
+![Basv2 quota at 0 vCPUs](docs/screenshots/11-quota-basv2-zero.png)
+
+</details>
